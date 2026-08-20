@@ -9,6 +9,8 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include <liquid/liquid.h>
+#include <chrono>
+#include <thread>
 
 #pragma pack(push, 1)
 struct ChunkHeader { char id[4]; uint32_t size; };
@@ -103,6 +105,18 @@ int main(int argc, char* argv[]) {
             std::vector<int8_t> netBuf8(outSize);
             unsigned int nw;
 
+            // --- SOFTWARE-PACING -------------------------------------------
+            // Ohne Bremse rennt der Sender in Bursts los, bis alle Puffer
+            // voll sind (gewünschtes TCP Backpressure), blockiert dann hart in send(), und wiederholt
+            // diesen Zyklus periodisch. Entschäfung der Problematik auf schnellen Rechnern, der
+            // Sender haelt sich selbst an die Uhr, darf nur um einen
+            // begrenzten Betrag ("Lead") vor der Echtzeit liegen.
+            const double TARGET_LEAD_US = 80000.0;   // gewuenschter Vorlauf: 80ms
+            const double MAX_LEAD_US    = 150000.0;  // ab hier wird gebremst: 150ms
+            auto t_pace_start = std::chrono::steady_clock::now();
+            double cumulative_realtime_us = 0.0;
+            // --- ENDE PACING-SETUP ------------------------------------------
+
             while (file.read(reinterpret_cast<char*>(readBuf.data()), blockSize * 4)) {
                 float block_peak = 0.0001f;
 
@@ -142,6 +156,19 @@ int main(int argc, char* argv[]) {
                     // Sende 16-bit Puffer (2 * nw Bytes)
                     send(sock, netBuf.data(), nw * 2, 0);
                 }
+
+                // --- PACING: Vorlauf begrenzen ---
+                // nw = Anzahl gesendeter Output-Samples dieses Blocks bei
+                // targetRate -> Echtzeit-Aequivalent in Mikrosekunden.
+                cumulative_realtime_us += (double)nw / (double)targetRate * 1e6;
+                double elapsed_us = std::chrono::duration<double, std::micro>(
+                    std::chrono::steady_clock::now() - t_pace_start).count();
+                double lead_us = cumulative_realtime_us - elapsed_us;
+                if (lead_us > MAX_LEAD_US) {
+                    double sleep_us = lead_us - TARGET_LEAD_US;
+                    std::this_thread::sleep_for(std::chrono::microseconds((long long)sleep_us));
+                }
+                // --- ENDE PACING ---
             }
             std::cout << "Streaming beendet." << std::endl;
             msresamp_crcf_destroy(resamp);
