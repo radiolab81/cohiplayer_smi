@@ -1,9 +1,5 @@
 # COHIRADIA IQ-WAV-File Player based on liquiddsp 
-This is a small player software for the COHIRADIA project by Hermann Scharfetter.
-
-https://www.cohiradia.org/de/
-
-https://www.radiomuseum.org/dsp_cohiradia.cfm
+This is a small player software for the COHIRADIA project (Conservation of Historical Radiofrequency bands by Digital Archiving).
 
 It serves as a standalone program, developed as a demonstrator for smisdr (https://github.com/radiolab81/smisdr). 
 
